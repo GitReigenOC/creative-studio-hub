@@ -1,22 +1,21 @@
 export type SfxParams = {
-  pitch: number; // Hz
-  decay: number; // seconds
-  sweep: number; // -1..1 pitch slide
-  volume: number; // 0..1
+  pitch: number;
+  decay: number;
+  sweep: number;
+  volume: number;
   wave: OscillatorType;
   noise: boolean;
   echo: boolean;
 };
 
-/** Renders the sound to samples so it can be drawn and played. */
 export async function renderSfx(p: SfxParams): Promise<AudioBuffer> {
   const rate = 44100;
   const len = Math.max(1, Math.floor(rate * (p.decay + (p.echo ? 0.6 : 0))));
   const ctx = new OfflineAudioContext(1, len, rate);
   const gain = ctx.createGain();
-  gain.gain.setValueAtTime(p.volume, 0);
+  gain.gain.setValueAtTime(Math.max(0.0001, p.volume), 0);
   gain.gain.exponentialRampToValueAtTime(0.0001, p.decay);
-  let out: AudioNode = gain;
+  gain.connect(ctx.destination);
   if (p.echo) {
     const delay = ctx.createDelay();
     delay.delayTime.value = 0.15;
@@ -27,7 +26,6 @@ export async function renderSfx(p: SfxParams): Promise<AudioBuffer> {
     fb.connect(delay);
     delay.connect(ctx.destination);
   }
-  out.connect(ctx.destination);
   if (p.noise) {
     const buf = ctx.createBuffer(1, len, rate);
     const d = buf.getChannelData(0);
@@ -47,15 +45,22 @@ export async function renderSfx(p: SfxParams): Promise<AudioBuffer> {
     osc.connect(gain);
     osc.start();
   }
-  out = gain;
   return ctx.startRendering();
 }
 
 let live: AudioContext | null = null;
-export function playBuffer(b: AudioBuffer) {
+export function playBuffer(b: AudioBuffer, offset = 0, duration?: number) {
   live ??= new AudioContext();
   const s = live.createBufferSource();
   s.buffer = b;
   s.connect(live.destination);
-  s.start();
+  s.start(0, Math.min(offset, b.duration), duration);
+}
+
+const cache = new Map<string, Promise<AudioBuffer>>();
+export function cachedSfx(p: SfxParams) {
+  const k = JSON.stringify(p);
+  let v = cache.get(k);
+  if (!v) { v = renderSfx(p); cache.set(k, v); }
+  return v;
 }
